@@ -3,7 +3,7 @@ import secrets
 from datetime import date, datetime, timedelta
 
 from fastapi import BackgroundTasks, HTTPException
-from sqlalchemy import select, update
+from sqlalchemy import func, select, update
 
 from . import config, sage, vacances, x3
 from .db import Demande, Service, Signature, Utilisateur, ImageSignature
@@ -78,16 +78,30 @@ def responsable_du_poste(db, demandeur: Utilisateur) -> dict | None:
             "anomalie": "Le responsable de votre poste n'a pas encore de compte Attalabat actif"}
 
 
-def chaine(db, demandeur: Utilisateur) -> list[tuple[str, Utilisateur]]:
+def chaine(db, demandeur: Utilisateur, suppleant: str | None = None) -> tuple[list[tuple[str, Utilisateur]], dict | None]:
+    """Circuit réel. Poste du responsable vacant : le demandeur saisit l'e-mail de son supérieur (aucun blocage),
+    le RH est prévenu ; la saisie est renvoyée pour être mémorisée et mentionnée dans les e-mails."""
     etapes = etapes_circuit(db, demandeur)
     for e in etapes:
-        if e["anomalie"]:
-            if e["vacant"]:
-                vacances.signaler(db, e["vacant"], e["poste"], demandeur)
-                raise HTTPException(409, f"Le poste de votre responsable « {e['poste']} » est vacant. "
-                                         "Le service RH a été prévenu : votre demande pourra être envoyée dès "
-                                         "qu'un titulaire ou un intérimaire sera renseigné dans X3.")
+        if e["anomalie"] and not e["vacant"]:
             raise HTTPException(409, e["anomalie"])
+
+    saisie = None
+    for e in etapes:
+        if not e["vacant"]:
+            continue
+        email = (suppleant or "").strip().lower()
+        if not email:
+            raise HTTPException(409, f"Le poste de votre responsable « {e['poste']} » est vacant : saisissez l'adresse "
+                                     "e-mail de votre supérieur pour envoyer la demande.")
+        u = db.scalar(select(Utilisateur).where(func.lower(Utilisateur.email) == email, Utilisateur.actif))
+        if not u:
+            raise HTTPException(409, f"Aucun compte Attalabat actif n'existe avec l'adresse {email} : "
+                                     "votre supérieur doit d'abord s'inscrire.")
+        if u.id == demandeur.id:
+            raise HTTPException(409, "Vous ne pouvez pas être votre propre responsable")
+        e.update(user=u, nom=u.nom_complet, anomalie=None)
+        saisie = {"email": u.email, "nom": u.nom_complet, "poste": e["poste"], "poste_code": e["vacant"]}
 
     # une même personne signe une seule fois, à son niveau le plus élevé
     resultat, vus = [], {demandeur.id}
@@ -95,7 +109,22 @@ def chaine(db, demandeur: Utilisateur) -> list[tuple[str, Utilisateur]]:
         if e["user"].id not in vus:
             vus.add(e["user"].id)
             resultat.append((e["role"], e["user"]))
-    return list(reversed(resultat))
+    if saisie:  # le RH est prévenu (un seul e-mail par poste vacant), puis l'escalade DGA / PDG suit son cours
+        vacances.signaler(db, saisie["poste_code"], saisie["poste"], demandeur, saisie["nom"], saisie["email"])
+    return list(reversed(resultat)), saisie
+
+
+def note_vacance(d: Demande, destinataire: str = "") -> str:
+    """Mention à ajouter dans les e-mails et la demande quand l'adresse du supérieur a été saisie par le demandeur."""
+    if not d.resp_saisi_email:
+        return ""
+    texte = (f"Remarque : le poste « {d.postes_vacants} » est vacant. L'adresse e-mail du responsable hiérarchique "
+             f"({d.resp_saisi_nom or ''} <{d.resp_saisi_email}>) a été saisie par le demandeur "
+             f"{d.demandeur.nom_complet}, elle ne provient pas de Sage.\n")
+    if destinataire.lower() == d.resp_saisi_email.lower():
+        texte += (f"Vous recevez cette demande parce que {d.demandeur.nom_complet} vous a désigné comme son responsable "
+                  f"hiérarchique, le poste « {d.postes_vacants} » n'ayant aucun titulaire dans Sage.\n")
+    return texte
 
 
 def activer(db, etape: Signature, taches: BackgroundTasks) -> None:
@@ -115,6 +144,7 @@ def activer(db, etape: Signature, taches: BackgroundTasks) -> None:
         f"{('N° de la demande dans X3 : ' + d.x3_numero + chr(10)) if d.x3_numero else ''}"
         f"{resume_pieces(d)}\n"
         f"{resume_echeances(d)}\n"
+        f"{note_vacance(d, etape.signataire.email)}"
         f"{action} :\n{config.FRONTEND_URL}/email/{jeton}",
         joints(d))
 
@@ -171,7 +201,7 @@ def prevenir_concerne(taches, d: Demande, retenue: date, note: str) -> None:
         f"est prolongée jusqu'au {retenue:%d/%m/%Y}.{condition}{note}\n\n"
         "Ce message est envoyé pour information ; merci de tenir compte de cette échéance.")
 
-def soumettre(db, d: Demande, taches: BackgroundTasks) -> None:
+def soumettre(db, d: Demande, taches: BackgroundTasks, superieur_email: str | None = None) -> None:
     if d.statut not in ("BROUILLON", "REJETEE"):
         raise HTTPException(409, "Cette demande est déjà soumise ou clôturée")
     if not d.demandeur.actif:
@@ -179,7 +209,9 @@ def soumettre(db, d: Demande, taches: BackgroundTasks) -> None:
     if x3.actif() and d.x3_statut != "CREEE":
         raise HTTPException(409, "Créez d'abord la demande dans Sage X3 : le PDF doit être récupéré avant l'envoi")
     exiger_signature(db, d.demandeur)
-    etapes = chaine(db, d.demandeur)
+    etapes, saisie = chaine(db, d.demandeur, superieur_email or d.resp_saisi_email)
+    d.resp_saisi_email, d.resp_saisi_nom, d.postes_vacants = (
+        (saisie["email"], saisie["nom"], saisie["poste"]) if saisie else (None, None, None))
     d.service_code = d.demandeur.service_code
     d.cycle += 1
     d.statut = "EN_SIGNATURE" if etapes else "APPROUVEE"

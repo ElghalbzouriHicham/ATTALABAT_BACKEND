@@ -2,7 +2,7 @@
 from datetime import date, timedelta
 
 import httpx
-
+from typing import Optional
 from . import config
 
 # Normalisation des titres (espaces insécables, apostrophe typographique, accents/casse ignorés)
@@ -123,7 +123,7 @@ DEMO = [
 ]
 
 
-def employe(code: str) -> dict | None:
+def employe(code: str) -> Optional[dict]:
     if config.SAGE_MODE == "demo":
         for c, nom, prenom, sup, poste, service in DEMO:
             if c == code:

@@ -91,7 +91,9 @@ def image_signature(s) -> str | None:
         .order_by(ImageSignature.id.desc()).limit(1))
     return en_data_uri(img.png) if img else None
 
-
+class Soumettre(BaseModel):
+    """Poste du responsable vacant : e-mail du supérieur saisi par le demandeur."""
+    superieur_email: str | None = Field(default=None, max_length=200)
 
 def demande(d, detail: bool = False) -> dict:
     attente = next((s for s in d.signatures if s.statut == "EN_ATTENTE"), None)
@@ -107,7 +109,8 @@ def demande(d, detail: bool = False) -> dict:
         r["contact"] = {"email": d.demandeur.email, "telephone": d.demandeur.telephone}
         r["x3"] = x3.etat(d)
         r["condition"] = d.condition_prolongation
-
+        r["superieur_saisi"] = ({"email": d.resp_saisi_email, "nom": d.resp_saisi_nom, "postes": d.postes_vacants}
+                                if d.resp_saisi_email else None)
         r["info"] = {"nom": d.info_nom, "email": d.info_email} if d.info_email else None
         r["pieces"] = [{"numero": p.numero, "type_piece": p.type_piece, "instantane": p.instantane}
                        for p in d.pieces]

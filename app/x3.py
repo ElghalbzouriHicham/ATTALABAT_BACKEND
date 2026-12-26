@@ -28,6 +28,16 @@ def actif() -> bool:
     """Le contrôle X3 n'existe que si l'URL du robot est renseignée (X3_ROBOT_URL)."""
     return bool(config.env("X3_ROBOT_URL"))
 
+def ranger_pdf(db, d: Demande, nom: str, contenu: bytes, evenement: str = "", detail: str = "") -> None:
+    """Range le PDF dans les pièces jointes de la demande : elle est alors « créée » dans X3."""
+    config.UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
+    chemin = uuid.uuid4().hex + ".pdf"
+    (config.UPLOAD_DIR / chemin).write_bytes(contenu)
+    f = Fichier(nom=nom, chemin=chemin, taille=len(contenu))
+    d.fichiers.append(f)
+    db.flush()
+    d.x3_fichier_id, d.x3_statut, d.x3_erreur = f.id, "CREEE", None
+    db.commit()
 
 def dossier() -> Path:
     return Path(config.env("X3_DOSSIER_PDF", DOSSIER_PAR_DEFAUT))
@@ -94,7 +104,8 @@ def payload(db, d: Demande) -> dict:
                      or d.service_code or "",
         "demandeur": nom_x3,
         "type_demande": type_demande,
-        "motif": d.motif or "",
+        "motif": "\n".join([d.motif or ""] + [f"- {p.numero}" for p in d.pieces]).strip(),
+        "demande_id": d.id,  
     }
 
     # Sujet personnalisé pour le type AUTRE
@@ -116,14 +127,12 @@ def payload(db, d: Demande) -> dict:
         "imprimer": True,
         "headless": False,
 
-        # Informations nécessaires au retour vers Attalabat
-        "demande_id": d.id,
+
         "rappel_url": (
             f"{config.env('BACKEND_PUBLIC_URL', 'http://localhost:8000').rstrip('/')}"
             "/api/x3/retour"
         ),
     }
-
 
 def envoyer_au_robot(db, d: Demande) -> None:
     """Appelle l'API du robot. Le numéro X3 et le PDF arrivent plus tard (retour + dossier)."""

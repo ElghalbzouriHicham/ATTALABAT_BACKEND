@@ -21,7 +21,8 @@ def mon_circuit(u=Depends(courant), db=Depends(get_db)):
     etapes = etapes_circuit(db, u)
     db.rollback()  # simple lecture : on n'enregistre pas les mises à jour calculées au passage
     return {
-        "bloque": any(e["anomalie"] for e in etapes),
+        "bloque": any(e["anomalie"] and not e["vacant"] for e in etapes),
+        "vacant_poste": next((e["poste"] for e in etapes if e["vacant"]), None),
         "etapes": [{"role": e["role"], "nom": e["nom"], "poste": e["poste"], "interim": e["interim"],
                     "anomalie": e["anomalie"], "vacant": bool(e["vacant"])} for e in etapes],
     }

@@ -101,7 +101,10 @@ class Demande(TimestampMixin,Base):
     echeance_validee: Mapped[date | None] = mapped_column(Date)
     statut: Mapped[str] = mapped_column(String(20), default="BROUILLON")
     cree_le: Mapped[datetime] = mapped_column(DateTime, default=datetime.now)
-
+    # poste du responsable vacant : e-mail du supérieur saisi par le demandeur (mentionné partout)
+    resp_saisi_email: Mapped[str | None] = mapped_column(String(200))
+    resp_saisi_nom: Mapped[str | None] = mapped_column(String(120))
+    postes_vacants: Mapped[str | None] = mapped_column(String(400))
     demandeur: Mapped[Utilisateur] = relationship()
     pieces: Mapped[list["Piece"]] = relationship(cascade="all, delete-orphan")
     signatures: Mapped[list["Signature"]] = relationship(

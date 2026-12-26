@@ -1,7 +1,7 @@
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
-
+from fastapi.middleware.cors import CORSMiddleware
 from .blocages import initialiser_regles
 from .db import Base, Session, engine
 from .routes import admin, comptes, demandes, email, evolutions, juridique, archives,signature,hierarchie,x3 as routes_x3
@@ -50,6 +50,18 @@ async def demarrage(app: FastAPI):
 
 
 app = FastAPI(title="Attalabat", lifespan=demarrage)
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=[
+        "http://localhost:4200",
+        "http://192.168.1.211:4200"
+    ],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
 for module in (comptes, demandes, email, admin, evolutions, juridique, archives,signature,hierarchie, routes_x3):
     app.include_router(module.router, prefix="/api")
 

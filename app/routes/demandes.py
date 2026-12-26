@@ -1,3 +1,4 @@
+import logging
 import uuid
 from pathlib import Path
 
@@ -101,9 +102,10 @@ def annuler(id: int, u=Depends(courant), db=Depends(get_db)):
 
 
 @router.post("/demandes/{id}/soumettre")
-def soumettre(id: int, taches: BackgroundTasks, u=Depends(courant), db=Depends(get_db)):
+def soumettre(id: int, taches: BackgroundTasks, corps: schemas.Soumettre | None = None,
+              u=Depends(courant), db=Depends(get_db)):
     d = a_moi(db, id, u)
-    workflow.soumettre(db, d, taches)
+    workflow.soumettre(db, d, taches, corps.superieur_email if corps else None)
     return schemas.demande(d, True)
 
 
@@ -144,7 +146,12 @@ def envoyer_fichier(d: Demande, fichier_id: int) -> FileResponse:
     f = next((f for f in d.fichiers if f.id == fichier_id), None)
     if not f:
         raise HTTPException(404, "Fichier introuvable")
-    return FileResponse(config.UPLOAD_DIR / f.chemin, filename=f.nom)
+    chemin = (config.UPLOAD_DIR / f.chemin).resolve()
+    if not chemin.is_file():
+        # cause fréquente : UPLOAD_DIR relatif et backend lancé depuis un autre dossier
+        logging.getLogger("uvicorn.error").error("Pièce jointe %s introuvable : %s", f.id, chemin)
+        raise HTTPException(404, "Le fichier n'est plus sur le serveur (dossier des pièces jointes différent ?)")
+    return FileResponse(chemin, filename=f.nom)
 
 
 @router.get("/demandes/{id}/fichiers/{fichier_id}")

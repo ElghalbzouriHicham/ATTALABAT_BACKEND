@@ -12,14 +12,14 @@ def delai() -> timedelta:
     return timedelta(days=int(config.env("VACANCE_DELAI_JOURS") or 3))
 
 
-def signaler(db, poste_code: str, titre: str, demandeur: Utilisateur) -> None:
-    """Appelée quand un envoi est bloqué. Un seul e-mail RH par poste vacant, même si 50 personnes réessaient."""
+def signaler(db, poste_code: str, titre: str, demandeur: Utilisateur, nom_sup: str = "", email_sup: str = "") -> None:
+    """Appelée à chaque envoi avec un poste vacant. Un seul e-mail RH par poste vacant, même si 50 personnes l'utilisent."""
     v = db.scalar(select(VacancePoste).where(
         VacancePoste.poste_code == poste_code, VacancePoste.resolue_le.is_(None)))
     if not v:
         v = VacancePoste(poste_code=poste_code, titre=titre or poste_code)
         db.add(v)
-    v.nb_blocages = (v.nb_blocages or 0) + 1
+    v.nb_blocages = (v.nb_blocages or 0) + 1   # nombre de demandes envoyées avec une adresse saisie
     envoyer_rh = v.rh_le is None and bool(config.env("RH_EMAIL"))
     if envoyer_rh:
         v.rh_le = datetime.now()
@@ -27,10 +27,11 @@ def signaler(db, poste_code: str, titre: str, demandeur: Utilisateur) -> None:
     if envoyer_rh:
         notifier(config.env("RH_EMAIL"), f"Poste vacant à renseigner dans X3 : {v.titre}",
                  f"Le poste « {v.titre} » (code {poste_code}) n'a aucun titulaire ni intérimaire actif dans Sage.\n\n"
-                 f"{demandeur.nom_complet} ({demandeur.poste}) n'a pas pu envoyer sa demande : son responsable "
-                 f"hiérarchique est ce poste.\n\n"
+                 f"{demandeur.nom_complet} ({demandeur.poste}) a envoyé une demande : son responsable hiérarchique "
+                 f"est ce poste. Pour ne pas la bloquer, il a saisi lui-même l'adresse de son supérieur : "
+                 f"{nom_sup} <{email_sup}>.\n\n"
                  "Merci de renseigner dans X3 le nouveau titulaire (poste) ou l'intérimaire (champ poste d'intérim). "
-                 "Les envois reprendront automatiquement.")
+                 f"Sans traitement, le DGA sera relancé dans {delai().days} jours, puis le PDG {delai().days} jours plus tard.")
 
 
 def _liste(poste_code: str) -> str:
